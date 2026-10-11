@@ -1,0 +1,77 @@
+{
+  "title": "Morphology review",
+  "findings": [
+    {
+      "num": 1,
+      "key": "no_viable_tumor",
+      "text": "No viable tumor identified"
+    },
+    {
+      "num": 2,
+      "key": "solid_architecture",
+      "text": "Solid architecture"
+    },
+    {
+      "num": 3,
+      "key": "papillary_fibrovascular",
+      "text": "Papillary architecture / fibrovascular cores"
+    },
+    {
+      "num": 4,
+      "key": "glandular_cribriform",
+      "text": "Glandular / cribriform architecture"
+    },
+    {
+      "num": 5,
+      "key": "nuclear_pleomorphism",
+      "text": "Marked nuclear pleomorphism (>3:1 size variation)"
+    },
+    {
+      "num": 6,
+      "key": "nucleoli_atypia",
+      "text": "Prominent nucleoli / hyperchromatic atypia"
+    },
+    {
+      "num": 7,
+      "key": "mitotic_activity",
+      "text": "Mitotic activity present"
+    },
+    {
+      "num": 8,
+      "key": "tumor_necrosis",
+      "text": "Tumor necrosis present"
+    },
+    {
+      "num": 9,
+      "key": "inflammatory_stromal",
+      "text": "Inflammatory stromal response"
+    },
+    {
+      "num": 10,
+      "key": "desmoplastic_reaction",
+      "text": "Desmoplastic reaction present"
+    }
+  ],
+  "confidence": [
+    {
+      "value": 1,
+      "anchor": "guessing"
+    },
+    {
+      "value": 2,
+      "anchor": ""
+    },
+    {
+      "value": 3,
+      "anchor": "reasonably sure"
+    },
+    {
+      "value": 4,
+      "anchor": ""
+    },
+    {
+      "value": 5,
+      "anchor": "certain"
+    }
+  ]
+}

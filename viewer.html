@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Morphology review</title>
+<style>
+  :root {
+    --stage: #7d7f82;
+    --shell: #24262a;
+    --raised: #2e3136;
+    --raised-hi: #383c42;
+    --line: #43474d;
+    --ink: #e8e6e3;
+    --ink-dim: #9a9ea4;
+    --select: #4da3a3;
+    --select-bg: #2b3a3b;
+    --select-ink: #0f2020;
+    --pad: 14px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  /* Explicit rows so the stage row has a definite height. Percentage heights
+     inside it (the field image) then resolve instead of falling back to auto,
+     which is what let the stage overflow the window. */
+  body {
+    background: var(--shell);
+    color: var(--ink);
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.45;
+    height: 100dvh;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+  }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--select); outline-offset: 2px; }
+
+  /* ---------- header ---------- */
+  header {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 0 var(--pad);
+    height: 46px;
+    border-bottom: 1px solid var(--line);
+  }
+  .who { color: var(--ink-dim); font-size: 13px; }
+  .pid {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 13px;
+    color: var(--ink-dim);
+    margin-left: auto;
+  }
+  .count { font-variant-numeric: tabular-nums; font-size: 13px; }
+  .bar { width: 132px; height: 4px; background: var(--raised); border-radius: 2px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--select); border-radius: 2px; }
+
+  /* ---------- stage: field | overview | answers ---------- */
+  /* The field is square and height-limited, so its rendered width equals the
+     stage height; fitColumns() sizes column 1 to match so the overview starts
+     beside the tissue rather than across a band of empty mat. */
+  .stage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 1fr) clamp(300px, 25vw, 430px);
+    background: var(--stage);
+    min-height: 0;
+  }
+  .field {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    min-height: 0;
+    padding-left: 12px;
+  }
+  /* object-fit rather than max-height, and deliberately not a grid item: grid
+     items carry min-height: auto, and a square image at width: 100% then forces
+     a row taller than the field, which silently cropped the bottom of every
+     patch. */
+  .field img {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    object-fit: contain;
+    object-position: left center;
+    display: block;
+  }
+  body.zoomed .field { overflow: auto; cursor: grab; padding-left: 0; }
+  body.zoomed .field.dragging { cursor: grabbing; }
+  body.zoomed .field img { height: auto; object-position: left top; }
+
+  .overview {
+    background: var(--shell);
+    border-left: 1px solid var(--line);
+    padding: 10px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    overflow: hidden;
+  }
+  /* The context image is square, so the box takes its aspect ratio and the
+     caption sits directly beneath it. Giving the box all the leftover height
+     instead would strand the caption at the bottom of a tall panel. .ov-fill
+     absorbs whatever height is left over; min-height: 0 keeps a short panel
+     from overflowing. */
+  .ov-img {
+    width: min(100%, 760px);
+    aspect-ratio: 1 / 1;
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+  .ov-fill { flex: 1 1 auto; min-height: 0; }
+  .overview img {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    object-fit: contain;
+    object-position: left top;
+    display: block;
+  }
+  .overview p {
+    flex: 0 0 auto;
+    margin: 0 1px;
+    font-size: 13px;
+    color: var(--ink-dim);
+    line-height: 1.45;
+    max-width: 52ch;
+  }
+
+  /* ---------- answers panel ---------- */
+  .answers {
+    background: var(--shell);
+    border-left: 1px solid var(--line);
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .answers h2 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0;
+    padding: 12px var(--pad) 0;
+  }
+  .answers .hint {
+    margin: 3px 0 9px;
+    padding: 0 var(--pad);
+    font-size: 13px;
+    color: var(--ink-dim);
+  }
+  .opts { display: flex; flex-direction: column; gap: 1px; background: var(--line); }
+  .opt {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    padding: 9px var(--pad);
+    background: var(--raised);
+    border-left: 2px solid transparent;
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .opt:hover { background: var(--raised-hi); }
+  .opt.on { background: var(--select-bg); border-left-color: var(--select); }
+  .opt input {
+    flex: 0 0 auto;
+    width: 15px;
+    height: 15px;
+    margin: 2px 0 0;
+    accent-color: var(--select);
+    cursor: pointer;
+  }
+  .opt .num {
+    flex: 0 0 auto;
+    min-width: 15px;
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    color: var(--ink-dim);
+  }
+  .opt.on .num { color: var(--select); }
+
+  .conf-block { margin-top: 14px; padding-bottom: 14px; }
+  .conf-block.pending h2 { color: var(--select); }
+  .conf { display: flex; gap: 1px; background: var(--line); }
+  .conf button {
+    flex: 1 1 0;
+    background: var(--raised);
+    border: 0;
+    padding: 11px 4px;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .conf button:hover { background: var(--raised-hi); }
+  .conf button[aria-pressed="true"] { background: var(--select); color: var(--select-ink); }
+
+  /* ---------- footer ---------- */
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px;
+    padding: 9px var(--pad);
+    border-top: 1px solid var(--line);
+  }
+  footer input[type=text] {
+    flex: 1 1 auto;
+    min-width: 120px;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    padding: 6px 9px;
+  }
+  footer input[type=text]::placeholder { color: var(--ink-dim); }
+  footer button {
+    background: var(--raised);
+    border: 1px solid var(--line);
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+  footer button:hover { background: var(--raised-hi); }
+  footer button.go { background: var(--select); border-color: var(--select); color: var(--select-ink); font-weight: 600; }
+  .saved { font-size: 12px; color: var(--ink-dim); white-space: nowrap; }
+  kbd {
+    font-family: inherit; font-size: 11px;
+    border: 1px solid var(--line); border-radius: 3px;
+    padding: 0 4px; margin-left: 5px; color: var(--ink-dim);
+  }
+
+  /* ---------- start ---------- */
+  .start {
+    position: fixed; inset: 0; z-index: 10;
+    background: var(--shell);
+    display: grid; place-items: center;
+    padding: 24px;
+    overflow: auto;
+  }
+  .start-card { width: min(600px, 100%); }
+  .start h1 { font-size: 19px; font-weight: 600; margin: 0 0 14px; }
+  .start p { margin: 0 0 12px; color: var(--ink-dim); max-width: 64ch; }
+  .start ol { margin: 0 0 18px; padding-left: 20px; color: var(--ink-dim); }
+  .start li { margin-bottom: 5px; }
+  .start-row { display: flex; gap: 10px; align-items: center; margin-top: 18px; }
+  .start input {
+    background: var(--raised); border: 1px solid var(--line); padding: 8px 10px; width: 150px;
+  }
+  .start button { background: var(--select); border: 1px solid var(--select); color: var(--select-ink);
+    font-weight: 600; padding: 8px 16px; cursor: pointer; }
+  .start .resume { color: var(--select); font-size: 13px; min-height: 19px; }
+  body.started .start { display: none; }
+  .loader { display: flex; flex-direction: column; gap: 10px; margin: 0 0 16px;
+    padding: 12px; background: var(--raised); border: 1px solid var(--line); }
+  .loader label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-dim); }
+  .loader label.inline { flex-direction: row; align-items: center; gap: 8px; }
+  .loader input[type=text] { width: 70px; padding: 3px 6px; background: var(--shell);
+    border: 1px solid var(--line); }
+  .loadmsg { margin: 0 !important; font-size: 13px; }
+  .loadmsg.err { color: #e8a0a0; }
+  .start button:disabled { opacity: .45; cursor: default; }
+
+  /* ---------- no context images: field and answers only ---------- */
+  body.noctx .overview { display: none; }
+  body.noctx .stage { grid-template-columns: minmax(0, 1fr) clamp(300px, 25vw, 430px); }
+  body.noctx .field { padding-left: 0; }
+  body.noctx .field img { object-position: center; }
+  body.noctx.zoomed .field img { object-position: left top; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div class="start">
+  <div class="start-card">
+    <h1 id="sTitle">Morphology review</h1>
+    <p id="sIntro"></p>
+
+    <!-- Shown only when the file has no images built in (viewer mode). -->
+    <div class="loader" id="loader" hidden>
+      <label>Patch images (a folder)
+        <input id="inPatches" type="file" webkitdirectory multiple></label>
+      <label>Context images, optional (a folder; filenames must match the patches)
+        <input id="inContext" type="file" webkitdirectory multiple></label>
+      <label>Findings list, optional (a rubric .json file)
+        <input id="inRubric" type="file" accept=".json,application/json"></label>
+      <label class="inline"><input id="shuffle" type="checkbox"> Shuffle order, seed
+        <input id="seed" type="text" value="1" size="6" autocomplete="off"></label>
+      <p class="loadmsg" id="loadMsg">Images stay on this computer. Nothing is uploaded.</p>
+    </div>
+
+    <ol id="sSteps"></ol>
+    <p>A field counts as done once it has at least one finding and a confidence
+       rating.</p>
+    <div class="start-row">
+      <label for="who">Your initials</label>
+      <input id="who" type="text" maxlength="8" autocomplete="off" spellcheck="false">
+      <button id="begin" type="button">Start review</button>
+    </div>
+    <p class="resume" id="resume"></p>
+  </div>
+</div>
+
+<header>
+  <span class="who" id="hdrWho"></span>
+  <span class="pid" id="hdrPid"></span>
+  <span class="count" id="hdrCount"></span>
+  <span class="bar"><i id="hdrBar"></i></span>
+</header>
+
+<div class="stage">
+  <div class="field" id="field"><img id="patch" alt="Histology field awaiting scoring"></div>
+  <div class="overview">
+    <div class="ov-img"><img id="context" alt="Surrounding tissue with the current field outlined"></div>
+    <p>The box marks the field shown at left. Score the boxed field, not the
+       surrounding tissue.</p>
+    <span class="ov-fill"></span>
+  </div>
+  <div class="answers">
+    <h2>What do you see?</h2>
+    <p class="hint">Tick every finding that applies.</p>
+    <div class="opts" id="opts"></div>
+    <div class="conf-block" id="confBlock">
+      <h2>How confident are you?</h2>
+      <p class="hint" id="confHint"></p>
+      <div class="conf" id="conf"></div>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <input type="text" id="note" placeholder="Note about this field (optional)" autocomplete="off">
+  <button type="button" id="btnZoom">Zoom 2&times;<kbd>z</kbd></button>
+  <button type="button" id="btnPrev">&lsaquo; Back</button>
+  <button type="button" id="btnNext">Next &rsaquo;</button>
+  <button type="button" id="btnSkip">Next unfinished<kbd>u</kbd></button>
+  <button type="button" id="btnSave">Save results file</button>
+  <span class="saved" id="saved"></span>
+</footer>
+
+<script>
+/* RUBRIC and PATCHES are injected by build_study.py. In viewer mode PATCHES is
+   empty and the rater loads a folder of images on the start screen instead.
+   Each patch is {id, p, c}: p is the image URL, c the optional context URL. */
+let RUBRIC  = {"title": "Morphology review", "findings": [{"num": 1, "key": "no_viable_tumor", "text": "No viable tumor identified"}, {"num": 2, "key": "solid_architecture", "text": "Solid architecture"}, {"num": 3, "key": "papillary_fibrovascular", "text": "Papillary architecture / fibrovascular cores"}, {"num": 4, "key": "glandular_cribriform", "text": "Glandular / cribriform architecture"}, {"num": 5, "key": "nuclear_pleomorphism", "text": "Marked nuclear pleomorphism (>3:1 size variation)"}, {"num": 6, "key": "nucleoli_atypia", "text": "Prominent nucleoli / hyperchromatic atypia"}, {"num": 7, "key": "mitotic_activity", "text": "Mitotic activity present"}, {"num": 8, "key": "tumor_necrosis", "text": "Tumor necrosis present"}, {"num": 9, "key": "inflammatory_stromal", "text": "Inflammatory stromal response"}, {"num": 10, "key": "desmoplastic_reaction", "text": "Desmoplastic reaction present"}], "confidence": [{"value": 1, "anchor": "guessing"}, {"value": 2, "anchor": ""}, {"value": 3, "anchor": "reasonably sure"}, {"value": 4, "anchor": ""}, {"value": 5, "anchor": "certain"}]};
+let PATCHES = [];
+let FINDINGS = [], CONFIDENCE = [], HAS_CTX = false;
+/* v3 changed the answer shape: a single category became a list of findings.
+   A restored v2 session would carry a `label` string this build cannot read. */
+const STORE_PREFIX = "patch_review_v4::";
+
+let who = "", answers = {}, idx = 0;
+let clock = null, zoomed = false;
+
+const $ = id => document.getElementById(id);
+
+/* Saved sessions are keyed by study (rubric title + the patch list) as well as
+   rater, so two different studies opened in one browser never share answers. */
+function hash32(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+}
+const studyId = () => hash32(RUBRIC.title + "\n" + PATCHES.map(p => p.id).join("\n"));
+const storeKey = w => STORE_PREFIX + studyId() + "::" + w.trim().toLowerCase();
+
+/* Returns an error string, or null after filling in defaults. */
+function checkRubric(r) {
+  if (!r || typeof r !== "object") return "The rubric must be a JSON object.";
+  if (!Array.isArray(r.findings) || !r.findings.length) return "The rubric needs a non-empty \"findings\" list.";
+  const seen = new Set();
+  for (const [i, f] of r.findings.entries()) {
+    if (!f || typeof f.key !== "string" || !/^[A-Za-z0-9_]+$/.test(f.key))
+      return "Finding " + (i + 1) + ": \"key\" must be letters, digits or underscores.";
+    if (seen.has(f.key)) return "Duplicate finding key \"" + f.key + "\".";
+    seen.add(f.key);
+    if (typeof f.text !== "string" || !f.text.trim()) return "Finding \"" + f.key + "\" needs \"text\".";
+    if (f.num == null) f.num = i + 1;
+  }
+  if (!Array.isArray(r.confidence) || !r.confidence.length) return "The rubric needs a non-empty \"confidence\" list.";
+  for (const [i, c] of r.confidence.entries()) {
+    if (!c || typeof c.value !== "number") return "Confidence entry " + (i + 1) + " needs a numeric \"value\".";
+    if (typeof c.anchor !== "string") c.anchor = "";
+  }
+  if (typeof r.title !== "string" || !r.title.trim()) r.title = "Morphology review";
+  return null;
+}
+const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+
+function slot(id) {
+  if (!answers[id]) {
+    answers[id] = { findings: [], confidence: null, note: "", secs: 0, first: null, last: null };
+  }
+  if (!Array.isArray(answers[id].findings)) answers[id].findings = [];
+  return answers[id];
+}
+
+/* A field is done with at least one finding and a confidence. Progress, the
+   unfinished jump, the resume message and the save warning all key off this. */
+const isDone = a => !!(a && Array.isArray(a.findings) && a.findings.length && a.confidence);
+
+function save() {
+  try {
+    localStorage.setItem(storeKey(who), JSON.stringify({ answers, idx }));
+    $("saved").textContent = "Saved in this browser";
+  } catch (e) {
+    $("saved").textContent = "Could not save \u2014 keep this tab open and save your results file";
+  }
+}
+
+/* ---------- time on field, ignoring time away ---------- */
+function clockStart() { clock = performance.now(); }
+function clockStop() {
+  if (clock === null) return;
+  slot(PATCHES[idx].id).secs += (performance.now() - clock) / 1000;
+  clock = null;
+}
+
+/* ---------- rendering ---------- */
+function render() {
+  const p = PATCHES[idx], a = slot(p.id);
+  $("patch").src = p.p;
+  if (HAS_CTX) $("context").src = p.c;
+  $("hdrPid").textContent = p.id;
+  $("hdrCount").textContent = (idx + 1) + " of " + PATCHES.length;
+
+  const done = PATCHES.filter(q => isDone(answers[q.id])).length;
+  $("hdrBar").style.width = (100 * done / PATCHES.length) + "%";
+  $("hdrWho").textContent = who + " \u00b7 " + done + " of " + PATCHES.length + " done";
+  $("btnSave").className = done === PATCHES.length ? "go" : "";
+
+  for (const row of $("opts").children) {
+    const on = a.findings.includes(row.dataset.key);
+    row.querySelector("input").checked = on;
+    row.classList.toggle("on", on);
+  }
+  for (const b of $("conf").children) {
+    b.setAttribute("aria-pressed", String(Number(b.dataset.value) === a.confidence));
+  }
+  // Nudge toward the rating once findings are ticked but confidence is not.
+  $("confBlock").classList.toggle("pending", a.findings.length > 0 && !a.confidence);
+
+  $("note").value = a.note || "";
+  if (zoomed) setZoom(false);
+  fitColumns();
+  clockStart();
+}
+
+function goto(n) {
+  if (n < 0 || n >= PATCHES.length) return;
+  clockStop();
+  idx = n;
+  save();
+  render();
+}
+
+function nextUnfinished() {
+  for (let k = 1; k <= PATCHES.length; k++) {
+    const j = (idx + k) % PATCHES.length;
+    if (!isDone(answers[PATCHES[j].id])) { goto(j); return; }
+  }
+  $("saved").textContent = "Every field is done";
+}
+
+function touch(a) {
+  a.last = nowIso();
+  if (!a.first) a.first = nowIso();
+}
+
+function toggleFinding(key, on) {
+  const a = slot(PATCHES[idx].id);
+  const at = a.findings.indexOf(key);
+  if (on && at < 0) a.findings.push(key);
+  else if (!on && at >= 0) a.findings.splice(at, 1);
+  touch(a);
+  save();
+  render();
+}
+
+function setConfidence(value) {
+  const a = slot(PATCHES[idx].id);
+  a.confidence = value;
+  touch(a);
+  save();
+  render();
+}
+
+/* ---------- zoom and pan ---------- */
+function setZoom(on) {
+  zoomed = on;
+  document.body.classList.toggle("zoomed", on);
+  const img = $("patch"), field = $("field");
+  if (on) {
+    img.style.width = (img.naturalWidth * 2) + "px";
+    field.scrollLeft = (field.scrollWidth - field.clientWidth) / 2;
+    field.scrollTop = (field.scrollHeight - field.clientHeight) / 2;
+  } else {
+    img.style.width = "";
+  }
+  $("btnZoom").innerHTML = (on ? "Fit to window" : "Zoom 2&times;") + "<kbd>z</kbd>";
+  fitColumns();
+}
+
+/* The field image is square and height-limited, so its width is the stage
+   height. Size the column to match and the overview starts right beside the
+   tissue instead of across a band of empty mat. Cleared while zoomed, where the
+   field wants all the room it can get. */
+const stage = document.querySelector(".stage");
+const ANSWERS_MIN = 300, ANSWERS_MAX = 430, OVERVIEW_MIN = 340;
+function fitColumns() {
+  if (zoomed) { stage.style.gridTemplateColumns = ""; return; }
+  const total = stage.clientWidth;
+  const answersW = Math.round(Math.min(ANSWERS_MAX, Math.max(ANSWERS_MIN, total * 0.25)));
+  // The field would otherwise take the whole stage height as its width and
+  // squeeze the context view down to a thumbnail on a 1440-wide screen. Cap it
+  // so the overview keeps a usable minimum; the patch then becomes
+  // width-limited and object-fit centres it vertically.
+  if (!HAS_CTX) {
+    stage.style.gridTemplateColumns = "minmax(0, 1fr) " + answersW + "px";
+    return;
+  }
+  const want = Math.round($("field").clientHeight) + 12;
+  const fieldW = Math.max(240, Math.min(want, total - answersW - OVERVIEW_MIN));
+  stage.style.gridTemplateColumns =
+    fieldW + "px minmax(200px, 1fr) " + answersW + "px";
+}
+if (window.ResizeObserver) new ResizeObserver(fitColumns).observe(document.body);
+window.addEventListener("resize", fitColumns);
+
+(function enablePan() {
+  const field = $("field");
+  let from = null;
+  field.addEventListener("pointerdown", e => {
+    if (!zoomed) return;
+    from = { x: e.clientX, y: e.clientY, l: field.scrollLeft, t: field.scrollTop };
+    field.classList.add("dragging");
+    field.setPointerCapture(e.pointerId);
+  });
+  field.addEventListener("pointermove", e => {
+    if (!from) return;
+    field.scrollLeft = from.l - (e.clientX - from.x);
+    field.scrollTop = from.t - (e.clientY - from.y);
+  });
+  const stop = () => { from = null; field.classList.remove("dragging"); };
+  field.addEventListener("pointerup", stop);
+  field.addEventListener("pointercancel", stop);
+})();
+
+/* ---------- results file ---------- */
+function csvCell(v) {
+  const s = String(v == null ? "" : v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function saveResults() {
+  const missing = PATCHES.filter(p => !isDone(answers[p.id])).length;
+  if (missing && !confirm(
+      missing + " field(s) still need a finding or a confidence rating. "
+      + "Save the file anyway?")) return;
+
+  clockStop();
+  // One binary column per finding for analysis, plus a joined list for reading.
+  const head = ["rater", "patch_id", "confidence", "n_findings", "findings"]
+    .concat(FINDINGS.map(f => "f_" + f.key))
+    .concat(["note", "seconds_on_patch", "first_answered_utc", "last_answered_utc"]);
+  const lines = [head.join(",")];
+  for (const p of PATCHES) {
+    const a = answers[p.id] || {};
+    const set = Array.isArray(a.findings) ? a.findings : [];
+    const ordered = FINDINGS.filter(f => set.includes(f.key)).map(f => f.key);
+    lines.push([who, p.id, a.confidence || "", ordered.length, ordered.join(";")]
+      .concat(FINDINGS.map(f => (set.includes(f.key) ? 1 : 0)))
+      .concat([a.note || "", a.secs ? a.secs.toFixed(1) : "", a.first || "", a.last || ""])
+      .map(csvCell).join(","));
+  }
+  clockStart();
+
+  const safe = who.replace(/[^A-Za-z0-9._-]/g, "") || "rater";
+  const url = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"],
+                                           { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "results_" + safe + ".csv";
+  a.click();
+  URL.revokeObjectURL(url);
+  $("saved").textContent = "Results file saved \u2014 please send it to us";
+}
+
+/* ---------- wiring ---------- */
+function confScale() {
+  return CONFIDENCE.filter(c => c.anchor).map(c => c.value + " is " + c.anchor).join(", ");
+}
+
+function buildRubricUI() {
+  FINDINGS = RUBRIC.findings;
+  CONFIDENCE = RUBRIC.confidence;
+  document.title = RUBRIC.title;
+  $("sTitle").textContent = RUBRIC.title;
+  $("opts").textContent = "";
+  $("conf").textContent = "";
+  $("confHint").textContent = confScale() ? confScale()[0].toUpperCase() + confScale().slice(1) + "." : "";
+
+  const lo = CONFIDENCE[0].value, hi = CONFIDENCE[CONFIDENCE.length - 1].value;
+  $("sSteps").textContent = "";
+  const steps = Array.isArray(RUBRIC.instructions) && RUBRIC.instructions.length ? RUBRIC.instructions : [
+    "For each field, tick every finding that applies. More than one is expected.",
+    "Then rate how confident you are, " + lo + " to " + hi + "." + (confScale() ? " " + confScale() + "." : ""),
+    "Choose Next when you are done with a field. Nothing advances on its own, so take as long as you like.",
+    "Your answers save in this browser as you go, so you can stop and come back.",
+    "When you have finished, choose Save results file and send the file back to whoever asked you to review.",
+  ];
+  steps.forEach(t => { const li = document.createElement("li"); li.textContent = t; $("sSteps").appendChild(li); });
+
+  FINDINGS.forEach(f => {
+    const row = document.createElement("label");
+    row.className = "opt";
+    row.dataset.key = f.key;
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    const num = document.createElement("span");
+    num.className = "num";
+    num.textContent = f.num;
+    const text = document.createElement("span");
+    text.textContent = f.text;
+    row.append(box, num, text);
+    box.addEventListener("change", () => toggleFinding(f.key, box.checked));
+    $("opts").appendChild(row);
+  });
+
+  CONFIDENCE.forEach(c => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.value = String(c.value);
+    b.setAttribute("aria-pressed", "false");
+    b.setAttribute("aria-label", "Confidence " + c.value + (c.anchor ? ", " + c.anchor : ""));
+    b.textContent = c.value;
+    b.title = c.anchor || ("Confidence " + c.value);
+    b.addEventListener("click", () => setConfidence(c.value));
+    $("conf").appendChild(b);
+  });
+}
+
+/* Called whenever the rubric or the patch list changes. */
+function setupStudy() {
+  HAS_CTX = PATCHES.length > 0 && PATCHES.every(p => p.c);
+  document.body.classList.toggle("noctx", !HAS_CTX);
+  const um = Number(RUBRIC.field_um);
+  $("sIntro").textContent = PATCHES.length
+    ? PATCHES.length + " images, one at a time." + (um > 0 ? " Each is " + um + " \u00b5m across." : "")
+    : "Load a folder of images to begin.";
+  $("begin").disabled = PATCHES.length === 0;
+  $("resume").textContent = "";
+}
+
+$("note").addEventListener("input", e => { slot(PATCHES[idx].id).note = e.target.value; save(); });
+$("note").addEventListener("keydown", e => { if (e.key === "Escape") e.target.blur(); });
+$("btnPrev").addEventListener("click", () => goto(idx - 1));
+$("btnNext").addEventListener("click", () => goto(idx + 1));
+$("btnSkip").addEventListener("click", nextUnfinished);
+$("btnSave").addEventListener("click", saveResults);
+$("btnZoom").addEventListener("click", () => setZoom(!zoomed));
+$("patch").addEventListener("click", () => setZoom(!zoomed));
+
+/* Only view and navigation have shortcuts. Nothing that records an answer is
+   bound to a key, so no keystroke can score a field by accident. */
+document.addEventListener("keydown", e => {
+  if (!document.body.classList.contains("started")) return;
+  if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "ArrowRight") { goto(idx + 1); e.preventDefault(); }
+  else if (e.key === "ArrowLeft") { goto(idx - 1); e.preventDefault(); }
+  else if (e.key === "z") { setZoom(!zoomed); }
+  else if (e.key === "u") { nextUnfinished(); }
+});
+
+/* Do not bill the rater for time spent in another window. */
+document.addEventListener("visibilitychange", () => {
+  if (!document.body.classList.contains("started")) return;
+  document.hidden ? clockStop() : clockStart();
+});
+window.addEventListener("blur", clockStop);
+window.addEventListener("focus", () => { if (document.body.classList.contains("started")) clockStart(); });
+window.addEventListener("beforeunload", () => { clockStop(); save(); });
+
+$("who").addEventListener("input", e => {
+  const w = e.target.value.trim();
+  let msg = "";
+  if (w) {
+    try {
+      const prev = JSON.parse(localStorage.getItem(storeKey(w)) || "null");
+      if (prev) {
+        const n = Object.values(prev.answers || {}).filter(isDone).length;
+        msg = "Found an earlier session for " + w + " with " + n + " of "
+            + PATCHES.length + " done. Starting will continue it.";
+      }
+    } catch (err) { /* unreadable saved session; start clean */ }
+  }
+  $("resume").textContent = msg;
+});
+
+$("begin").addEventListener("click", () => {
+  const w = $("who").value.trim();
+  if (!w) { $("who").focus(); $("resume").textContent = "Enter your initials to start."; return; }
+  who = w;
+  try {
+    const prev = JSON.parse(localStorage.getItem(storeKey(who)) || "null");
+    if (prev) {
+      answers = prev.answers || {};
+      idx = Math.min(prev.idx || 0, PATCHES.length - 1);
+    }
+  } catch (err) { /* unreadable saved session; start clean */ }
+  document.body.classList.add("started");
+  render();
+  save();
+});
+
+/* ---------- viewer mode: load images from the rater's own folder ---------- */
+const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp)$/i;
+const stemOf = n => n.replace(/\.[^.]+$/, "");
+const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+
+function loadMsg(text, err) {
+  $("loadMsg").textContent = text;
+  $("loadMsg").classList.toggle("err", !!err);
+}
+
+function seededShuffle(arr, seedText) {
+  let a = parseInt(hash32(seedText), 36) >>> 0;
+  const rnd = () => {                       // mulberry32
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+}
+
+function rebuildPatches() {
+  const pf = Array.from($("inPatches").files || []).filter(f => IMG_EXT.test(f.name));
+  const cf = Array.from($("inContext").files || []).filter(f => IMG_EXT.test(f.name));
+  if (!pf.length) { PATCHES = []; setupStudy(); return; }
+
+  const ids = pf.map(f => stemOf(f.name));
+  const dup = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (dup) {
+    PATCHES = []; setupStudy();
+    loadMsg("Two images share the name \"" + dup + "\". Give every patch a unique filename.", true);
+    return;
+  }
+  const ctx = new Map(cf.map(f => [stemOf(f.name), f]));
+  let list = pf.map(f => ({ id: stemOf(f.name), file: f, ctx: ctx.get(stemOf(f.name)) || null }));
+  list.sort((x, y) => natural(x.id, y.id));
+  if ($("shuffle").checked) seededShuffle(list, $("seed").value || "1");
+
+  const matched = list.filter(x => x.ctx).length;
+  PATCHES = list.map(x => ({
+    id: x.id,
+    p: URL.createObjectURL(x.file),
+    c: x.ctx ? URL.createObjectURL(x.ctx) : null,
+  }));
+  setupStudy();
+  let msg = pf.length + " patch images loaded.";
+  if (cf.length && matched === 0) msg += " No context image matched a patch name, so context is off.";
+  else if (cf.length && matched < pf.length)
+    msg += " Only " + matched + " have a matching context image, so context is off.";
+  else if (matched) msg += " Context images matched.";
+  loadMsg(msg, false);
+}
+
+$("inPatches").addEventListener("change", rebuildPatches);
+$("inContext").addEventListener("change", rebuildPatches);
+$("shuffle").addEventListener("change", rebuildPatches);
+$("seed").addEventListener("input", () => { if ($("shuffle").checked) rebuildPatches(); });
+$("inRubric").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const r = JSON.parse(await f.text());
+    const err = checkRubric(r);
+    if (err) { loadMsg("Rubric not used: " + err, true); e.target.value = ""; return; }
+    RUBRIC = r;
+    buildRubricUI();
+    setupStudy();
+    loadMsg("Rubric loaded: " + r.title + ", " + r.findings.length + " findings.", false);
+  } catch (err) {
+    loadMsg("Rubric not used: could not read that file as JSON.", true);
+    e.target.value = "";
+  }
+});
+
+{
+  const err = checkRubric(RUBRIC);
+  if (err) { document.body.textContent = "Invalid rubric: " + err; throw new Error(err); }
+  buildRubricUI();
+  setupStudy();
+  $("loader").hidden = PATCHES.length > 0;
+}
+$("who").focus();
+</script>
+</body>
+</html>
